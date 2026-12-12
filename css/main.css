@@ -315,17 +315,67 @@ hr {
     text-decoration-thickness: 1px;
 }
 
-.media-coverage-section h3,
-.media-coverage h3 {
-    color: var(--fg);
-    margin-top: 2.4rem;
-    padding-bottom: 0;
-    border-bottom: none;
-    display: block;
+/* Media Coverage: keep the publisher small and the headline prominent. */
+.media-coverage {
+    display: grid;
+    gap: 0.9rem;
 }
 
-.media-coverage-section strong,
-.media-coverage strong { font-weight: 600; }
+.media-card {
+    padding: clamp(0.95rem, 3vw, 1.2rem);
+    padding-bottom: 0.75rem;
+    border: 1px solid var(--hairline-strong);
+    border-radius: 0.75rem;
+    font-size: 0.92rem;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+    break-inside: avoid;
+}
+
+.media-card p { margin: 0; text-wrap: pretty; }
+
+.media-source {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    font-size: 0.86em;
+    font-weight: 500;
+    line-height: 1.35;
+    letter-spacing: 0;
+}
+
+.media-source img {
+    flex: none;
+    width: 1.35em;
+    height: 1.35em;
+    object-fit: contain;
+    border-radius: 0.2em;
+}
+
+.media-card h3 {
+    margin: 0.55em 0 0.35em;
+    font-size: 1.12em;
+    line-height: 1.3;
+    text-wrap: balance;
+    scroll-margin-top: 10rem; /* Keep the publisher above the title clear of the sticky header. */
+}
+
+.media-card a {
+    display: inline-block;
+    padding: 0.4em 0;
+    margin-top: 0.45em;
+    font-size: 0.93em;
+    text-decoration-style: dotted;
+    text-decoration-color: rgba(255, 255, 255, 0.55);
+    text-underline-offset: 0.25em;
+}
+
+.media-card a::after {
+    content: "↗\fe0e" / "";
+    display: inline-block;
+    margin-left: 0.32em;
+    font-size: 0.9em;
+}
 
 .publication-item { margin-bottom: 1.4rem; padding-left: 0; }
 
