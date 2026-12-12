@@ -332,79 +332,93 @@
     <script>
         const canvas = document.getElementById('neural-network');
         const ctx = canvas.getContext('2d');
-
+        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+        const nodes = [];
+        const pointer = { x: 0, y: 0, active: false };
+        const connectionDistance = 200;
+        const nodeSize = 2;
+        const nodeColor = 'rgba(255, 255, 255, 0.55)';
+        const connectionColor = 'rgba(255, 255, 255, 0.07)';
+        const interactionRadius = 220;
+        const interactionStrength = 26;
+        const parallaxStrength = 5;
+        let frameId = null;
 
         function setCanvasDimensions() {
             canvas.width = window.innerWidth;
             canvas.height = window.innerHeight;
         }
 
-
-        setCanvasDimensions();
-
-
-        const nodes = [];
-        const connections = [];
-        const nodeCount = window.innerWidth <= 768 ? 15 : 150;
-        const connectionDistance = 200;
-        const nodeSize = 2;
-        const nodeColor = 'rgba(255, 255, 255, 0.55)';
-        const connectionColor = 'rgba(255, 255, 255, 0.07)';
-
-
         function initializeNodes() {
             nodes.length = 0;
-
-
+            const nodeCount = window.innerWidth <= 768 ? 15 : 150;
             for (let i = 0; i < nodeCount; i++) {
                 nodes.push({
                     x: Math.random() * canvas.width,
                     y: Math.random() * canvas.height,
                     vx: (Math.random() - 0.5) * 0.5,
-                    vy: (Math.random() - 0.5) * 0.5
+                    vy: (Math.random() - 0.5) * 0.5,
+                    offsetX: 0,
+                    offsetY: 0,
+                    drawX: 0,
+                    drawY: 0
                 });
             }
         }
 
-
-        initializeNodes();
-
-
-        function animate() {
-            requestAnimationFrame(animate);
-
-
+        function draw(moving) {
             ctx.clearRect(0, 0, canvas.width, canvas.height);
-
+            const interacting = moving && pointer.active;
+            const parallaxX = interacting ? (pointer.x / Math.max(canvas.width, 1) * 2 - 1) * parallaxStrength : 0;
+            const parallaxY = interacting ? (pointer.y / Math.max(canvas.height, 1) * 2 - 1) * parallaxStrength : 0;
 
             nodes.forEach(node => {
-                node.x += node.vx;
-                node.y += node.vy;
+                if (moving) {
+                    node.x += node.vx;
+                    node.y += node.vy;
+                    if (node.x < 0) node.x = canvas.width;
+                    if (node.x > canvas.width) node.x = 0;
+                    if (node.y < 0) node.y = canvas.height;
+                    if (node.y > canvas.height) node.y = 0;
+                }
 
+                // Gently displace nearby nodes; the original drift remains independent.
+                let targetX = -parallaxX;
+                let targetY = -parallaxY;
+                if (interacting) {
+                    const dx = node.x - pointer.x;
+                    const dy = node.y - pointer.y;
+                    const distance = Math.hypot(dx, dy);
+                    if (distance < interactionRadius) {
+                        const falloff = 1 - distance / interactionRadius;
+                        const strength = interactionStrength * falloff * falloff / Math.max(distance, 28);
+                        targetX += dx * strength;
+                        targetY += dy * strength;
+                    }
+                }
 
-                if (node.x < 0) node.x = canvas.width;
-                if (node.x > canvas.width) node.x = 0;
-                if (node.y < 0) node.y = canvas.height;
-                if (node.y > canvas.height) node.y = 0;
-
+                // Ease toward the displacement and return smoothly when the cursor leaves.
+                node.offsetX = moving ? node.offsetX + (targetX - node.offsetX) * 0.08 : 0;
+                node.offsetY = moving ? node.offsetY + (targetY - node.offsetY) * 0.08 : 0;
+                node.drawX = node.x + node.offsetX;
+                node.drawY = node.y + node.offsetY;
 
                 ctx.beginPath();
-                ctx.arc(node.x, node.y, nodeSize, 0, Math.PI * 2);
+                ctx.arc(node.drawX, node.drawY, nodeSize, 0, Math.PI * 2);
                 ctx.fillStyle = nodeColor;
                 ctx.fill();
             });
 
-
             for (let i = 0; i < nodes.length; i++) {
                 for (let j = i + 1; j < nodes.length; j++) {
-                    const dx = nodes[i].x - nodes[j].x;
-                    const dy = nodes[i].y - nodes[j].y;
+                    const dx = nodes[i].drawX - nodes[j].drawX;
+                    const dy = nodes[i].drawY - nodes[j].drawY;
                     const distance = Math.sqrt(dx * dx + dy * dy);
 
                     if (distance < connectionDistance) {
                         ctx.beginPath();
-                        ctx.moveTo(nodes[i].x, nodes[i].y);
-                        ctx.lineTo(nodes[j].x, nodes[j].y);
+                        ctx.moveTo(nodes[i].drawX, nodes[i].drawY);
+                        ctx.lineTo(nodes[j].drawX, nodes[j].drawY);
                         ctx.strokeStyle = connectionColor;
                         ctx.lineWidth = 1 - distance / connectionDistance;
                         ctx.stroke();
@@ -413,14 +427,47 @@
             }
         }
 
+        function animate() {
+            draw(true);
+            frameId = requestAnimationFrame(animate);
+        }
+
+        function updateMotion() {
+            if (frameId !== null) cancelAnimationFrame(frameId);
+            frameId = null;
+            if (reducedMotion.matches) {
+                pointer.active = false;
+                draw(false);
+            } else {
+                animate();
+            }
+        }
+
+        window.addEventListener('pointermove', event => {
+            if (reducedMotion.matches || (event.pointerType !== 'mouse' && event.pointerType !== 'pen')) return;
+            pointer.x = event.clientX;
+            pointer.y = event.clientY;
+            pointer.active = true;
+        }, { passive: true });
+
+        window.addEventListener('pointerout', event => {
+            if (!event.relatedTarget) pointer.active = false;
+        });
+        window.addEventListener('blur', () => { pointer.active = false; });
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) pointer.active = false;
+        });
 
         window.addEventListener('resize', () => {
             setCanvasDimensions();
             initializeNodes();
+            if (reducedMotion.matches) draw(false);
         });
 
-
-        animate();
+        reducedMotion.addEventListener('change', updateMotion);
+        setCanvasDimensions();
+        initializeNodes();
+        updateMotion();
     </script>
     <!-- AI chat assistant temporarily disabled (code kept for easy re-enable): <script src="/js/chat.js" defer></script> -->
 </body>
