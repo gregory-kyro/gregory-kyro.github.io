@@ -1,0 +1,31 @@
+name: Regenerate CV PDF
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/regenerate-cv.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render and verify CV
+        run: |
+          google-chrome --headless=new --no-sandbox --disable-gpu --no-pdf-header-footer --print-to-pdf="$PWD/_cv/cv_gregory_kyro.pdf" "file://$PWD/_cv/cv_gregory_kyro.html"
+          test -s _cv/cv_gregory_kyro.pdf
+          pdfinfo _cv/cv_gregory_kyro.pdf
+          pdftotext _cv/cv_gregory_kyro.pdf /tmp/cv.txt
+          grep -q 'Scientific Innovation' /tmp/cv.txt
+          grep -q 'lead inventor' /tmp/cv.txt
+      - name: Commit regenerated PDF only
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add _cv/cv_gregory_kyro.pdf
+          if ! git diff --cached --quiet; then
+            git commit -m "Regenerate CV PDF from updated HTML"
+            git push origin HEAD:master
+          fi
