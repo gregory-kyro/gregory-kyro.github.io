@@ -333,143 +333,228 @@
         const canvas = document.getElementById('neural-network');
         const ctx = canvas.getContext('2d');
         const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-        const nodes = [];
+        const nodes = [], arcs = [], sparks = [];
         const pointer = { x: 0, y: 0, active: false };
-        const connectionDistance = 200;
-        const nodeSize = 2.3;
-        const nodeColor = 'rgba(185, 218, 255, 0.68)';
-        const connectionColor = 'rgba(130, 185, 255, 0.13)';
-        const interactionRadius = 220;
-        const interactionStrength = 26;
-        const parallaxStrength = 5;
-        let frameId = null;
+        const random = (a, b) => a + Math.random() * (b - a);
+        const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+        const tau = Math.PI * 2;
+        let width, height, mobile, frameId = null, lastFrame = null;
+        let time = 0, nextArc = 0, nextSpark = 0;
 
-        function setCanvasDimensions() {
-            canvas.width = window.innerWidth;
-            canvas.height = window.innerHeight;
+        function initialize() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            mobile = width <= 768;
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            canvas.width = Math.round(width * dpr);
+            canvas.height = Math.round(height * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            nodes.length = arcs.length = sparks.length = 0;
+            const count = mobile
+                ? clamp(Math.round(width * height / 6500), 42, 85)
+                : clamp(Math.round(width * height / 8500), 95, 190);
+            for (let i = 0; i < count; i++) {
+                nodes.push({
+                    x: random(0, width), y: random(0, height),
+                    vx: random(-11, 11), vy: random(-11, 11),
+                    ox: 0, oy: 0, px: 0, py: 0,
+                    phase: random(0, tau), speed: random(0.5, 1.25),
+                    size: random(0.9, 2.25), peak: random(0.4, 0.78),
+                    intermittent: Math.random() < 0.35, alpha: 0.5
+                });
+            }
+            nextArc = time + random(0.2, 0.6);
+            nextSpark = time + random(0.1, 0.4);
         }
 
-        function initializeNodes() {
-            nodes.length = 0;
-            // Maintain a comparable visual density on smaller screens.
-            const nodeCount = window.innerWidth <= 768
-                ? Math.max(30, Math.min(85, Math.round(canvas.width * canvas.height * 150 / (1440 * 900))))
-                : 150;
-            for (let i = 0; i < nodeCount; i++) {
-                nodes.push({
-                    x: Math.random() * canvas.width,
-                    y: Math.random() * canvas.height,
-                    vx: (Math.random() - 0.5) * 0.5,
-                    vy: (Math.random() - 0.5) * 0.5,
-                    offsetX: 0,
-                    offsetY: 0,
-                    drawX: 0,
-                    drawY: 0
+        function updateNodes(dt, moving) {
+            const active = moving && pointer.active;
+            const parallaxX = active ? (pointer.x / width - 0.5) * -12 : 0;
+            const parallaxY = active ? (pointer.y / height - 0.5) * -12 : 0;
+            const ease = 1 - Math.exp(-6 * dt);
+            for (const n of nodes) {
+                if (moving) {
+                    n.x = (n.x + n.vx * dt + width) % width;
+                    n.y = (n.y + n.vy * dt + height) % height;
+                }
+                let tx = parallaxX, ty = parallaxY;
+                if (active) {
+                    const dx = n.x - pointer.x, dy = n.y - pointer.y;
+                    const d = Math.hypot(dx, dy);
+                    if (d < 230) {
+                        const f = 30 * Math.pow(1 - d / 230, 2) / Math.max(d, 22);
+                        tx += dx * f; ty += dy * f;
+                    }
+                }
+                n.ox = moving ? n.ox + (tx - n.ox) * ease : 0;
+                n.oy = moving ? n.oy + (ty - n.oy) * ease : 0;
+                n.px = n.x + n.ox; n.py = n.y + n.oy;
+                const wave = 0.5 + 0.5 * Math.sin(time * n.speed + n.phase);
+                n.alpha = moving
+                    ? n.peak * (n.intermittent ? 0.04 + 0.96 * Math.pow(wave, 2.4) : 0.50 + 0.50 * wave)
+                    : n.peak * 0.8;
+            }
+        }
+
+        function spawnArc() {
+            if (arcs.length >= (mobile ? 2 : 4)) return;
+            for (let attempt = 0; attempt < 12; attempt++) {
+                const a = nodes[Math.floor(Math.random() * nodes.length)];
+                const nearby = nodes.filter(b => {
+                    const d = Math.hypot(a.px - b.px, a.py - b.py);
+                    return a !== b && d > 32 && d < (mobile ? 110 : 155);
+                });
+                if (!nearby.length) continue;
+                const b = nearby[Math.floor(Math.random() * nearby.length)];
+                arcs.push({
+                    a, b, age: 0, life: random(0.28, 0.58),
+                    bends: Array.from({length: 6}, () => random(-1, 1)),
+                    intensity: random(0.45, 0.8)
+                });
+                return;
+            }
+        }
+
+        function spawnSpark() {
+            if (sparks.length >= (mobile ? 14 : 25)) return;
+            const n = nodes[Math.floor(Math.random() * nodes.length)];
+            const angle = random(0, tau), speed = random(22, 65);
+            // Paired motes emerge from the same point and diverge before fading.
+            for (const sign of [-1, 1]) {
+                sparks.push({
+                    x: n.px, y: n.py,
+                    vx: Math.cos(angle) * speed * sign,
+                    vy: Math.sin(angle) * speed * sign,
+                    age: 0, life: random(0.35, 0.85), size: random(0.6, 1.35)
                 });
             }
         }
 
-        function draw(moving) {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            const interacting = moving && pointer.active;
-            const parallaxX = interacting ? (pointer.x / Math.max(canvas.width, 1) * 2 - 1) * parallaxStrength : 0;
-            const parallaxY = interacting ? (pointer.y / Math.max(canvas.height, 1) * 2 - 1) * parallaxStrength : 0;
+        function renderArc(a) {
+            const p = a.age / a.life;
+            const envelope = Math.pow(Math.sin(Math.PI * p), 1.5);
+            const opacity = envelope * a.intensity;
+            const dx = a.b.px - a.a.px, dy = a.b.py - a.a.py;
+            const d = Math.hypot(dx, dy);
+            if (d < 10 || d > 180) return;
+            // A narrow, irregular discharge rather than a large lightning bolt.
+            ctx.beginPath();
+            ctx.moveTo(a.a.px, a.a.py);
+            for (let k = 1; k < 7; k++) {
+                const u = k / 7;
+                const bend = a.bends[k - 1] * Math.min(3.5, d * 0.035) * Math.sin(Math.PI * u);
+                ctx.lineTo(a.a.px + dx * u - dy / d * bend, a.a.py + dy * u + dx / d * bend);
+            }
+            ctx.lineTo(a.b.px, a.b.py);
+            ctx.strokeStyle = 'rgba(91, 161, 255,' + (opacity * 0.20) + ')';
+            ctx.lineWidth = 3.1;
+            ctx.stroke();
+            ctx.strokeStyle = 'rgba(185, 226, 255,' + (opacity * 0.85) + ')';
+            ctx.lineWidth = 0.85;
+            ctx.stroke();
+        }
 
-            nodes.forEach(node => {
-                if (moving) {
-                    node.x += node.vx;
-                    node.y += node.vy;
-                    if (node.x < 0) node.x = canvas.width;
-                    if (node.x > canvas.width) node.x = 0;
-                    if (node.y < 0) node.y = canvas.height;
-                    if (node.y > canvas.height) node.y = 0;
-                }
-
-                // Gently displace nearby nodes; the original drift remains independent.
-                let targetX = -parallaxX;
-                let targetY = -parallaxY;
-                if (interacting) {
-                    const dx = node.x - pointer.x;
-                    const dy = node.y - pointer.y;
-                    const distance = Math.hypot(dx, dy);
-                    if (distance < interactionRadius) {
-                        const falloff = 1 - distance / interactionRadius;
-                        const strength = interactionStrength * falloff * falloff / Math.max(distance, 28);
-                        targetX += dx * strength;
-                        targetY += dy * strength;
-                    }
-                }
-
-                // Ease toward the displacement and return smoothly when the cursor leaves.
-                node.offsetX = moving ? node.offsetX + (targetX - node.offsetX) * 0.08 : 0;
-                node.offsetY = moving ? node.offsetY + (targetY - node.offsetY) * 0.08 : 0;
-                node.drawX = node.x + node.offsetX;
-                node.drawY = node.y + node.offsetY;
-
-                ctx.beginPath();
-                ctx.arc(node.drawX, node.drawY, nodeSize, 0, Math.PI * 2);
-                ctx.fillStyle = nodeColor;
-                ctx.fill();
-            });
-
+        function draw(dt, moving) {
+            ctx.clearRect(0, 0, width, height);
+            updateNodes(dt, moving);
+            const reach = mobile ? 138 : 175;
+            const reach2 = reach * reach;
             for (let i = 0; i < nodes.length; i++) {
+                const a = nodes[i];
                 for (let j = i + 1; j < nodes.length; j++) {
-                    const dx = nodes[i].drawX - nodes[j].drawX;
-                    const dy = nodes[i].drawY - nodes[j].drawY;
-                    const distance = Math.sqrt(dx * dx + dy * dy);
-
-                    if (distance < connectionDistance) {
-                        ctx.beginPath();
-                        ctx.moveTo(nodes[i].drawX, nodes[i].drawY);
-                        ctx.lineTo(nodes[j].drawX, nodes[j].drawY);
-                        ctx.strokeStyle = connectionColor;
-                        ctx.lineWidth = 1.15 * (1 - distance / connectionDistance);
-                        ctx.stroke();
-                    }
+                    const b = nodes[j];
+                    const dx = a.px - b.px, dy = a.py - b.py;
+                    const d2 = dx * dx + dy * dy;
+                    if (d2 >= reach2) continue;
+                    const f = 1 - Math.sqrt(d2) / reach;
+                    const alpha = 0.19 * f * Math.sqrt(a.alpha * b.alpha);
+                    if (alpha < 0.008) continue;
+                    ctx.beginPath();
+                    ctx.moveTo(a.px, a.py); ctx.lineTo(b.px, b.py);
+                    ctx.strokeStyle = 'rgba(133, 183, 247,' + alpha + ')';
+                    ctx.lineWidth = 0.8;
+                    ctx.stroke();
                 }
+            }
+
+            for (const n of nodes) {
+                if (n.alpha < 0.04) continue;
+                if (n.alpha > 0.50) {
+                    ctx.beginPath();
+                    ctx.arc(n.px, n.py, n.size * 2.4, 0, tau);
+                    ctx.fillStyle = 'rgba(85, 156, 255,' + (n.alpha * 0.045) + ')';
+                    ctx.fill();
+                }
+                ctx.beginPath();
+                ctx.arc(n.px, n.py, n.size, 0, tau);
+                ctx.fillStyle = 'rgba(195, 224, 255,' + n.alpha + ')';
+                ctx.fill();
+            }
+
+            if (!moving) return;
+            if (time >= nextArc) {
+                spawnArc();
+                nextArc = time + random(mobile ? 0.65 : 0.30, mobile ? 1.25 : 0.85);
+            }
+            if (time >= nextSpark) {
+                spawnSpark();
+                nextSpark = time + random(mobile ? 0.45 : 0.23, mobile ? 0.9 : 0.62);
+            }
+            for (let i = arcs.length - 1; i >= 0; i--) {
+                const a = arcs[i];
+                a.age += dt;
+                if (a.age >= a.life) arcs.splice(i, 1);
+                else renderArc(a);
+            }
+            for (let i = sparks.length - 1; i >= 0; i--) {
+                const s = sparks[i];
+                s.age += dt;
+                if (s.age >= s.life) { sparks.splice(i, 1); continue; }
+                s.x += s.vx * dt; s.y += s.vy * dt;
+                const p = s.age / s.life;
+                const alpha = 0.72 * Math.pow(Math.sin(Math.PI * p), 1.3);
+                ctx.beginPath();
+                ctx.moveTo(s.x - s.vx * 0.065, s.y - s.vy * 0.065);
+                ctx.lineTo(s.x, s.y);
+                ctx.strokeStyle = 'rgba(126, 190, 255,' + (alpha * 0.45) + ')';
+                ctx.lineWidth = 0.75;
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.arc(s.x, s.y, s.size, 0, tau);
+                ctx.fillStyle = 'rgba(217, 241, 255,' + alpha + ')';
+                ctx.fill();
             }
         }
 
-        function animate() {
-            draw(true);
+        function animate(now) {
+            const dt = lastFrame === null ? 1 / 60 : clamp((now - lastFrame) / 1000, 0, 0.05);
+            lastFrame = now;
+            time += dt;
+            draw(dt, true);
             frameId = requestAnimationFrame(animate);
         }
 
         function updateMotion() {
             if (frameId !== null) cancelAnimationFrame(frameId);
-            frameId = null;
-            if (reducedMotion.matches) {
+            frameId = null; lastFrame = null;
+            if (reducedMotion.matches || document.hidden) {
                 pointer.active = false;
-                draw(false);
+                draw(0, false);
             } else {
-                animate();
+                frameId = requestAnimationFrame(animate);
             }
         }
 
         window.addEventListener('pointermove', event => {
             if (reducedMotion.matches || (event.pointerType !== 'mouse' && event.pointerType !== 'pen')) return;
-            pointer.x = event.clientX;
-            pointer.y = event.clientY;
-            pointer.active = true;
-        }, { passive: true });
-
-        window.addEventListener('pointerout', event => {
-            if (!event.relatedTarget) pointer.active = false;
-        });
+            pointer.x = event.clientX; pointer.y = event.clientY; pointer.active = true;
+        }, {passive: true});
+        window.addEventListener('pointerout', event => { if (!event.relatedTarget) pointer.active = false; });
         window.addEventListener('blur', () => { pointer.active = false; });
-        document.addEventListener('visibilitychange', () => {
-            if (document.hidden) pointer.active = false;
-        });
-
-        window.addEventListener('resize', () => {
-            setCanvasDimensions();
-            initializeNodes();
-            if (reducedMotion.matches) draw(false);
-        });
-
+        document.addEventListener('visibilitychange', updateMotion);
+        window.addEventListener('resize', () => { initialize(); if (reducedMotion.matches) draw(0, false); });
         reducedMotion.addEventListener('change', updateMotion);
-        setCanvasDimensions();
-        initializeNodes();
+        initialize();
         updateMotion();
     </script>
     <!-- AI chat assistant temporarily disabled (code kept for easy re-enable): <script src="/js/chat.js" defer></script> -->
