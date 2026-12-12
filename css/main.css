@@ -329,6 +329,7 @@ hr {
     font-size: 0.92rem;
     line-height: 1.55;
     overflow-wrap: anywhere;
+    scroll-margin-top: 8rem;
     break-inside: avoid;
 }
 
@@ -375,6 +376,20 @@ hr {
     display: inline-block;
     margin-left: 0.32em;
     font-size: 0.9em;
+}
+
+.media-links {
+    display: flex;
+    align-items: baseline;
+    column-gap: 0.55em;
+}
+
+.media-links a:first-child { font-weight: 600; }
+
+@media (max-width: 30rem) {
+    .media-links { flex-direction: column; }
+    .media-links span { display: none; }
+    .media-links a:last-child { margin-top: 0; }
 }
 
 .publication-item { margin-bottom: 1.4rem; padding-left: 0; }
