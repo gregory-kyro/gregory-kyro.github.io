@@ -336,9 +336,9 @@
         const nodes = [];
         const pointer = { x: 0, y: 0, active: false };
         const connectionDistance = 200;
-        const nodeSize = 2;
-        const nodeColor = 'rgba(255, 255, 255, 0.55)';
-        const connectionColor = 'rgba(255, 255, 255, 0.07)';
+        const nodeSize = 2.3;
+        const nodeColor = 'rgba(185, 218, 255, 0.68)';
+        const connectionColor = 'rgba(130, 185, 255, 0.13)';
         const interactionRadius = 220;
         const interactionStrength = 26;
         const parallaxStrength = 5;
@@ -351,7 +351,10 @@
 
         function initializeNodes() {
             nodes.length = 0;
-            const nodeCount = window.innerWidth <= 768 ? 15 : 150;
+            // Maintain a comparable visual density on smaller screens.
+            const nodeCount = window.innerWidth <= 768
+                ? Math.max(30, Math.min(85, Math.round(canvas.width * canvas.height * 150 / (1440 * 900))))
+                : 150;
             for (let i = 0; i < nodeCount; i++) {
                 nodes.push({
                     x: Math.random() * canvas.width,
@@ -420,7 +423,7 @@
                         ctx.moveTo(nodes[i].drawX, nodes[i].drawY);
                         ctx.lineTo(nodes[j].drawX, nodes[j].drawY);
                         ctx.strokeStyle = connectionColor;
-                        ctx.lineWidth = 1 - distance / connectionDistance;
+                        ctx.lineWidth = 1.15 * (1 - distance / connectionDistance);
                         ctx.stroke();
                     }
                 }
