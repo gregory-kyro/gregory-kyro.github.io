@@ -198,6 +198,10 @@
             display: block;
         }
 
+        @media (pointer: coarse) {
+            #neural-network, .container { touch-action: pinch-zoom; }
+        }
+
         @media (max-width: 768px) {
             .container {
                 padding: 0.5rem;
@@ -335,7 +339,9 @@
         const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
         const nodes = [], arcs = new Map();
         let hoveredEdges = new Set();
-        const pointer = { x: 0, y: 0, active: false };
+        const pointer = { x: 0, y: 0, active: false, touch: false };
+        let touchId = null;
+        let pendingTap = null;
         const random = (a, b) => a + Math.random() * (b - a);
         const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
         const tau = Math.PI * 2;
@@ -353,6 +359,7 @@
             nodes.length = 0;
             arcs.clear();
             hoveredEdges.clear();
+            pendingTap = null;
             const count = mobile
                 ? clamp(Math.round(width * height / 6500), 42, 85)
                 : clamp(Math.round(width * height / 8500), 95, 190);
@@ -398,11 +405,11 @@
         }
 
         // Every currently visible connection can conduct a pulse on hover.
-        function hoverEdge(a, b, key, dx, dy, d2, nextHovered) {
+        function hoverEdge(a, b, key, dx, dy, d2, nextHovered, point) {
             if (d2 < 0.01) return;
-            const u = clamp(((pointer.x - a.px) * dx + (pointer.y - a.py) * dy) / d2, 0, 1);
-            const distance = Math.hypot(pointer.x - a.px - u * dx, pointer.y - a.py - u * dy);
-            const tolerance = 10;
+            const u = clamp(((point.x - a.px) * dx + (point.y - a.py) * dy) / d2, 0, 1);
+            const distance = Math.hypot(point.x - a.px - u * dx, point.y - a.py - u * dy);
+            const tolerance = point.touch ? 21 : 10;
             if (distance > tolerance) return;
             nextHovered.add(key);
             if (hoveredEdges.has(key)) return;
@@ -452,6 +459,8 @@
             const reach = mobile ? 138 : 175;
             const reach2 = reach * reach;
             const nextHovered = new Set();
+            const contact = moving ? (pointer.active ? pointer : pendingTap) : null;
+            pendingTap = null;
             for (let i = 0; i < nodes.length; i++) {
                 const a = nodes[i];
                 for (let j = i + 1; j < nodes.length; j++) {
@@ -467,9 +476,9 @@
                     ctx.strokeStyle = 'rgba(133, 183, 247,' + alpha + ')';
                     ctx.lineWidth = 0.8;
                     ctx.stroke();
-                    if (moving && pointer.active) {
+                    if (contact) {
                         // Test every rendered edge, not just the nearest one.
-                        hoverEdge(a, b, i * nodes.length + j, -dx, -dy, d2, nextHovered);
+                        hoverEdge(a, b, i * nodes.length + j, -dx, -dy, d2, nextHovered, contact);
                     }
                 }
             }
@@ -510,6 +519,8 @@
             frameId = null; lastFrame = null;
             if (reducedMotion.matches || document.hidden) {
                 pointer.active = false;
+                touchId = null;
+                pendingTap = null;
                 arcs.clear();
                 hoveredEdges.clear();
                 draw(0, false);
@@ -518,12 +529,52 @@
             }
         }
 
-        window.addEventListener('pointermove', event => {
-            if (reducedMotion.matches || (event.pointerType !== 'mouse' && event.pointerType !== 'pen')) return;
-            pointer.x = event.clientX; pointer.y = event.clientY; pointer.active = true;
+        function isForegroundControl(target) {
+            return target instanceof Element && Boolean(target.closest('a, button, input, textarea, select, .title, .subtitle'));
+        }
+
+        function updatePointer(event, touch) {
+            pointer.x = event.clientX; pointer.y = event.clientY;
+            pointer.active = true; pointer.touch = touch;
+        }
+
+        window.addEventListener('pointerdown', event => {
+            if (reducedMotion.matches || event.pointerType !== 'touch' || touchId !== null || isForegroundControl(event.target)) return;
+            touchId = event.pointerId;
+            hoveredEdges.clear();
+            updatePointer(event, true);
+            // Retain even a tap that starts and ends between animation frames.
+            pendingTap = { x: event.clientX, y: event.clientY, touch: true };
         }, {passive: true});
-        window.addEventListener('pointerout', event => { if (!event.relatedTarget) pointer.active = false; });
-        window.addEventListener('blur', () => { pointer.active = false; });
+
+        window.addEventListener('pointermove', event => {
+            if (reducedMotion.matches) return;
+            if (event.pointerType === 'touch') {
+                if (event.pointerId !== touchId) return;
+                if (isForegroundControl(document.elementFromPoint(event.clientX, event.clientY))) {
+                    pointer.active = false;
+                    pendingTap = null;
+                    return;
+                }
+                updatePointer(event, true);
+            } else if (touchId === null && (event.pointerType === 'mouse' || event.pointerType === 'pen')) {
+                updatePointer(event, false);
+            }
+        }, {passive: true});
+
+        function endTouch(event) {
+            if (event.pointerId !== touchId) return;
+            touchId = null;
+            pointer.active = false;
+            hoveredEdges.clear();
+            if (event.type === 'pointercancel') pendingTap = null;
+        }
+        window.addEventListener('pointerup', endTouch, {passive: true});
+        window.addEventListener('pointercancel', endTouch, {passive: true});
+        window.addEventListener('pointerout', event => { if (event.pointerType !== 'touch' && !event.relatedTarget) pointer.active = false; });
+        window.addEventListener('blur', () => {
+            pointer.active = false; touchId = null; pendingTap = null;
+        });
         document.addEventListener('visibilitychange', updateMotion);
         window.addEventListener('resize', () => { initialize(); if (reducedMotion.matches) draw(0, false); });
         reducedMotion.addEventListener('change', updateMotion);
