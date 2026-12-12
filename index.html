@@ -339,7 +339,7 @@
         const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
         const tau = Math.PI * 2;
         let width, height, mobile, frameId = null, lastFrame = null;
-        let time = 0, nextArc = 0, nextSpark = 0;
+        let time = 0;
 
         function initialize() {
             width = window.innerWidth;
@@ -363,8 +363,6 @@
                     intermittent: Math.random() < 0.35, alpha: 0.5
                 });
             }
-            nextArc = time + random(0.2, 0.6);
-            nextSpark = time + random(0.1, 0.4);
         }
 
         function updateNodes(dt, moving) {
@@ -396,36 +394,47 @@
             }
         }
 
-        function spawnArc() {
-            if (arcs.length >= (mobile ? 2 : 4)) return;
-            for (let attempt = 0; attempt < 12; attempt++) {
-                const a = nodes[Math.floor(Math.random() * nodes.length)];
-                const nearby = nodes.filter(b => {
-                    const d = Math.hypot(a.px - b.px, a.py - b.py);
-                    return a !== b && d > 32 && d < (mobile ? 110 : 155);
-                });
-                if (!nearby.length) continue;
-                const b = nearby[Math.floor(Math.random() * nearby.length)];
-                arcs.push({
-                    a, b, age: 0, life: random(0.28, 0.58),
-                    bends: Array.from({length: 6}, () => random(-1, 1)),
-                    intensity: random(0.45, 0.8)
-                });
-                return;
+        // Find the nearest visible edge to the click (or tap).
+        function igniteEdge(x, y, touch) {
+            const reach = mobile ? 138 : 175;
+            const tolerance = touch ? 22 : 12;
+            let best = null, bestDistance = tolerance;
+            for (let i = 0; i < nodes.length; i++) {
+                const a = nodes[i];
+                for (let j = i + 1; j < nodes.length; j++) {
+                    const b = nodes[j];
+                    const dx = b.px - a.px, dy = b.py - a.py;
+                    const d2 = dx * dx + dy * dy;
+                    if (d2 < 100 || d2 >= reach * reach) continue;
+                    const opacity = 0.19 * (1 - Math.sqrt(d2) / reach) * Math.sqrt(a.alpha * b.alpha);
+                    if (opacity < 0.008) continue;
+                    const u = clamp(((x - a.px) * dx + (y - a.py) * dy) / d2, 0, 1);
+                    const px = a.px + u * dx, py = a.py + u * dy;
+                    const distance = Math.hypot(x - px, y - py);
+                    if (distance < bestDistance) {
+                        bestDistance = distance;
+                        best = { a, b, u, px, py };
+                    }
+                }
             }
-        }
-
-        function spawnSpark() {
-            if (sparks.length >= (mobile ? 14 : 25)) return;
-            const n = nodes[Math.floor(Math.random() * nodes.length)];
-            const angle = random(0, tau), speed = random(22, 65);
-            // Paired motes emerge from the same point and diverge before fading.
+            if (!best) return;
+            const {a, b, u, px, py} = best;
+            if (arcs.length >= 3) arcs.shift();
+            arcs.push({
+                a, b, u, age: 0, life: 0.60,
+                bends: Array.from({length: 6}, () => random(-1, 1)),
+                intensity: 0.65
+            });
+            // A small pair of motes separates from the point of contact.
+            const angle = Math.atan2(b.py - a.py, b.px - a.px) + Math.PI / 2;
+            if (sparks.length > 10) sparks.splice(0, 2);
             for (const sign of [-1, 1]) {
+                const speed = random(18, 30);
                 sparks.push({
-                    x: n.px, y: n.py,
+                    x: px, y: py,
                     vx: Math.cos(angle) * speed * sign,
                     vy: Math.sin(angle) * speed * sign,
-                    age: 0, life: random(0.35, 0.85), size: random(0.6, 1.35)
+                    age: 0, life: random(0.32, 0.48), size: random(0.65, 1.1)
                 });
             }
         }
@@ -449,8 +458,17 @@
             ctx.strokeStyle = 'rgba(91, 161, 255,' + (opacity * 0.20) + ')';
             ctx.lineWidth = 3.1;
             ctx.stroke();
-            ctx.strokeStyle = 'rgba(185, 226, 255,' + (opacity * 0.85) + ')';
-            ctx.lineWidth = 0.85;
+            // Two narrow pulses travel outward from the clicked point.
+            const left = a.u * (1 - p);
+            const right = a.u + (1 - a.u) * p;
+            const gradient = ctx.createLinearGradient(a.a.px, a.a.py, a.b.px, a.b.py);
+            const stops = [0, 1, left, right, clamp(left - 0.09, 0, 1), clamp(left + 0.09, 0, 1), clamp(right - 0.09, 0, 1), clamp(right + 0.09, 0, 1)].sort((x, y) => x - y);
+            for (const t of stops) {
+                const pulse = Math.max(0, 1 - Math.abs(t - left) / 0.09, 1 - Math.abs(t - right) / 0.09);
+                gradient.addColorStop(t, 'rgba(195, 231, 255,' + (opacity * (0.08 + 0.92 * pulse)) + ')');
+            }
+            ctx.strokeStyle = gradient;
+            ctx.lineWidth = 1.15;
             ctx.stroke();
         }
 
@@ -492,14 +510,6 @@
             }
 
             if (!moving) return;
-            if (time >= nextArc) {
-                spawnArc();
-                nextArc = time + random(mobile ? 0.65 : 0.30, mobile ? 1.25 : 0.85);
-            }
-            if (time >= nextSpark) {
-                spawnSpark();
-                nextSpark = time + random(mobile ? 0.45 : 0.23, mobile ? 0.9 : 0.62);
-            }
             for (let i = arcs.length - 1; i >= 0; i--) {
                 const a = arcs[i];
                 a.age += dt;
@@ -512,7 +522,7 @@
                 if (s.age >= s.life) { sparks.splice(i, 1); continue; }
                 s.x += s.vx * dt; s.y += s.vy * dt;
                 const p = s.age / s.life;
-                const alpha = 0.72 * Math.pow(Math.sin(Math.PI * p), 1.3);
+                const alpha = 0.46 * Math.pow(Math.sin(Math.PI * p), 1.3);
                 ctx.beginPath();
                 ctx.moveTo(s.x - s.vx * 0.065, s.y - s.vy * 0.065);
                 ctx.lineTo(s.x, s.y);
@@ -539,6 +549,7 @@
             frameId = null; lastFrame = null;
             if (reducedMotion.matches || document.hidden) {
                 pointer.active = false;
+                arcs.length = sparks.length = 0;
                 draw(0, false);
             } else {
                 frameId = requestAnimationFrame(animate);
@@ -549,6 +560,11 @@
             if (reducedMotion.matches || (event.pointerType !== 'mouse' && event.pointerType !== 'pen')) return;
             pointer.x = event.clientX; pointer.y = event.clientY; pointer.active = true;
         }, {passive: true});
+        window.addEventListener('click', event => {
+            if (reducedMotion.matches || event.defaultPrevented || event.detail === 0 || event.button !== 0) return;
+            if (event.target instanceof Element && event.target.closest('a, button, input, textarea, select, .title, .subtitle, .links, .social-links')) return;
+            igniteEdge(event.clientX, event.clientY, event.pointerType === 'touch' || (mobile && matchMedia('(pointer: coarse)').matches));
+        });
         window.addEventListener('pointerout', event => { if (!event.relatedTarget) pointer.active = false; });
         window.addEventListener('blur', () => { pointer.active = false; });
         document.addEventListener('visibilitychange', updateMotion);
