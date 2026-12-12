@@ -333,7 +333,8 @@
         const canvas = document.getElementById('neural-network');
         const ctx = canvas.getContext('2d');
         const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-        const nodes = [], arcs = [], sparks = [];
+        const nodes = [], arcs = new Map();
+        let hoveredEdges = new Set();
         const pointer = { x: 0, y: 0, active: false };
         const random = (a, b) => a + Math.random() * (b - a);
         const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -349,7 +350,9 @@
             canvas.width = Math.round(width * dpr);
             canvas.height = Math.round(height * dpr);
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            nodes.length = arcs.length = sparks.length = 0;
+            nodes.length = 0;
+            arcs.clear();
+            hoveredEdges.clear();
             const count = mobile
                 ? clamp(Math.round(width * height / 6500), 42, 85)
                 : clamp(Math.round(width * height / 8500), 95, 190);
@@ -394,49 +397,20 @@
             }
         }
 
-        // Find the nearest visible edge to the click (or tap).
-        function igniteEdge(x, y, touch) {
-            const reach = mobile ? 138 : 175;
-            const tolerance = touch ? 22 : 12;
-            let best = null, bestDistance = tolerance;
-            for (let i = 0; i < nodes.length; i++) {
-                const a = nodes[i];
-                for (let j = i + 1; j < nodes.length; j++) {
-                    const b = nodes[j];
-                    const dx = b.px - a.px, dy = b.py - a.py;
-                    const d2 = dx * dx + dy * dy;
-                    if (d2 < 100 || d2 >= reach * reach) continue;
-                    const opacity = 0.19 * (1 - Math.sqrt(d2) / reach) * Math.sqrt(a.alpha * b.alpha);
-                    if (opacity < 0.008) continue;
-                    const u = clamp(((x - a.px) * dx + (y - a.py) * dy) / d2, 0, 1);
-                    const px = a.px + u * dx, py = a.py + u * dy;
-                    const distance = Math.hypot(x - px, y - py);
-                    if (distance < bestDistance) {
-                        bestDistance = distance;
-                        best = { a, b, u, px, py };
-                    }
-                }
-            }
-            if (!best) return;
-            const {a, b, u, px, py} = best;
-            if (arcs.length >= 3) arcs.shift();
-            arcs.push({
-                a, b, u, age: 0, life: 0.60,
+        // Every currently visible connection can conduct a pulse on hover.
+        function hoverEdge(a, b, key, dx, dy, d2, nextHovered) {
+            if (d2 < 0.01) return;
+            const u = clamp(((pointer.x - a.px) * dx + (pointer.y - a.py) * dy) / d2, 0, 1);
+            const distance = Math.hypot(pointer.x - a.px - u * dx, pointer.y - a.py - u * dy);
+            const tolerance = 10;
+            if (distance > tolerance) return;
+            nextHovered.add(key);
+            if (hoveredEdges.has(key)) return;
+            arcs.set(key, {
+                a, b, u, age: 0, life: 0.58,
                 bends: Array.from({length: 6}, () => random(-1, 1)),
-                intensity: 0.65
+                intensity: 0.56 - 0.18 * distance / tolerance
             });
-            // A small pair of motes separates from the point of contact.
-            const angle = Math.atan2(b.py - a.py, b.px - a.px) + Math.PI / 2;
-            if (sparks.length > 10) sparks.splice(0, 2);
-            for (const sign of [-1, 1]) {
-                const speed = random(18, 30);
-                sparks.push({
-                    x: px, y: py,
-                    vx: Math.cos(angle) * speed * sign,
-                    vy: Math.sin(angle) * speed * sign,
-                    age: 0, life: random(0.32, 0.48), size: random(0.65, 1.1)
-                });
-            }
         }
 
         function renderArc(a) {
@@ -445,7 +419,7 @@
             const opacity = envelope * a.intensity;
             const dx = a.b.px - a.a.px, dy = a.b.py - a.a.py;
             const d = Math.hypot(dx, dy);
-            if (d < 10 || d > 180) return;
+            if (d < 0.1 || d > (mobile ? 138 : 175)) return;
             // A narrow, irregular discharge rather than a large lightning bolt.
             ctx.beginPath();
             ctx.moveTo(a.a.px, a.a.py);
@@ -458,7 +432,7 @@
             ctx.strokeStyle = 'rgba(91, 161, 255,' + (opacity * 0.20) + ')';
             ctx.lineWidth = 3.1;
             ctx.stroke();
-            // Two narrow pulses travel outward from the clicked point.
+            // Two narrow pulses travel outward from the hovered point.
             const left = a.u * (1 - p);
             const right = a.u + (1 - a.u) * p;
             const gradient = ctx.createLinearGradient(a.a.px, a.a.py, a.b.px, a.b.py);
@@ -477,6 +451,7 @@
             updateNodes(dt, moving);
             const reach = mobile ? 138 : 175;
             const reach2 = reach * reach;
+            const nextHovered = new Set();
             for (let i = 0; i < nodes.length; i++) {
                 const a = nodes[i];
                 for (let j = i + 1; j < nodes.length; j++) {
@@ -492,8 +467,13 @@
                     ctx.strokeStyle = 'rgba(133, 183, 247,' + alpha + ')';
                     ctx.lineWidth = 0.8;
                     ctx.stroke();
+                    if (moving && pointer.active) {
+                        // Test every rendered edge, not just the nearest one.
+                        hoverEdge(a, b, i * nodes.length + j, -dx, -dy, d2, nextHovered);
+                    }
                 }
             }
+            hoveredEdges = nextHovered;
 
             for (const n of nodes) {
                 if (n.alpha < 0.04) continue;
@@ -510,29 +490,10 @@
             }
 
             if (!moving) return;
-            for (let i = arcs.length - 1; i >= 0; i--) {
-                const a = arcs[i];
+            for (const [key, a] of arcs) {
                 a.age += dt;
-                if (a.age >= a.life) arcs.splice(i, 1);
+                if (a.age >= a.life) arcs.delete(key);
                 else renderArc(a);
-            }
-            for (let i = sparks.length - 1; i >= 0; i--) {
-                const s = sparks[i];
-                s.age += dt;
-                if (s.age >= s.life) { sparks.splice(i, 1); continue; }
-                s.x += s.vx * dt; s.y += s.vy * dt;
-                const p = s.age / s.life;
-                const alpha = 0.46 * Math.pow(Math.sin(Math.PI * p), 1.3);
-                ctx.beginPath();
-                ctx.moveTo(s.x - s.vx * 0.065, s.y - s.vy * 0.065);
-                ctx.lineTo(s.x, s.y);
-                ctx.strokeStyle = 'rgba(126, 190, 255,' + (alpha * 0.45) + ')';
-                ctx.lineWidth = 0.75;
-                ctx.stroke();
-                ctx.beginPath();
-                ctx.arc(s.x, s.y, s.size, 0, tau);
-                ctx.fillStyle = 'rgba(217, 241, 255,' + alpha + ')';
-                ctx.fill();
             }
         }
 
@@ -549,7 +510,8 @@
             frameId = null; lastFrame = null;
             if (reducedMotion.matches || document.hidden) {
                 pointer.active = false;
-                arcs.length = sparks.length = 0;
+                arcs.clear();
+                hoveredEdges.clear();
                 draw(0, false);
             } else {
                 frameId = requestAnimationFrame(animate);
@@ -560,11 +522,6 @@
             if (reducedMotion.matches || (event.pointerType !== 'mouse' && event.pointerType !== 'pen')) return;
             pointer.x = event.clientX; pointer.y = event.clientY; pointer.active = true;
         }, {passive: true});
-        window.addEventListener('click', event => {
-            if (reducedMotion.matches || event.defaultPrevented || event.detail === 0 || event.button !== 0) return;
-            if (event.target instanceof Element && event.target.closest('a, button, input, textarea, select, .title, .subtitle, .links, .social-links')) return;
-            igniteEdge(event.clientX, event.clientY, event.pointerType === 'touch' || (mobile && matchMedia('(pointer: coarse)').matches));
-        });
         window.addEventListener('pointerout', event => { if (!event.relatedTarget) pointer.active = false; });
         window.addEventListener('blur', () => { pointer.active = false; });
         document.addEventListener('visibilitychange', updateMotion);
